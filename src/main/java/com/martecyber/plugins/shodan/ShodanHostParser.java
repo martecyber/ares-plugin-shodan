@@ -58,8 +58,13 @@ public class ShodanHostParser {
             result.addAsset(new ParsedAsset(domain.toLowerCase().trim(), AssetType.DOMAIN));
         }
 
+        // The host record without its banners and CVE map, which each finding carries its own of.
+        Map<Object, Object> hostRecord = new LinkedHashMap<>(host);
+        hostRecord.remove("data");
+        hostRecord.remove("vulns");
+
         // Host-level vulns — attributed to the IP itself, since nothing narrower is known.
-        addVulnRefs(vulns, host.get("vulns"), ip);
+        addVulnRefs(vulns, host.get("vulns"), ip, hostRecord, null);
 
         for (Object entryObj : listRaw(host, "data")) {
             if (!(entryObj instanceof Map<?, ?> entry)) continue;
@@ -79,7 +84,9 @@ public class ShodanHostParser {
             result.addAsset(new ParsedAsset(serviceId, AssetType.SERVICE, meta));
             result.addLink(ifaceAssetId, serviceId, AssetLinkType.INTERFACE_SERVICE);
 
-            addVulnRefs(vulns, entry.get("vulns"), serviceId);
+            Map<Object, Object> banner = new LinkedHashMap<>(entry);
+            banner.remove("vulns");
+            addVulnRefs(vulns, entry.get("vulns"), serviceId, hostRecord, banner);
         }
         return vulns;
     }
@@ -89,16 +96,26 @@ public class ShodanHostParser {
      *  which shape a given tenant actually returns (same "confirm against a live tenant" caveat
      *  ares-plugin-fortirecon's own client carries), so both are handled defensively. */
     @SuppressWarnings("unchecked")
-    private static void addVulnRefs(List<VulnRef> out, Object vulnsRaw, String assetIdentifier) {
+    private static void addVulnRefs(List<VulnRef> out, Object vulnsRaw, String assetIdentifier,
+                                    Object host, Object banner) {
         if (vulnsRaw instanceof List<?> list) {
             for (Object id : list) {
-                if (id != null) out.add(new VulnRef(String.valueOf(id), assetIdentifier, null));
+                if (id != null) out.add(vulnRef(id, null, assetIdentifier, host, banner));
             }
         } else if (vulnsRaw instanceof Map<?, ?> map) {
             for (Map.Entry<?, ?> e : map.entrySet()) {
-                if (e.getKey() != null) out.add(new VulnRef(String.valueOf(e.getKey()), assetIdentifier, e.getValue()));
+                if (e.getKey() != null) out.add(vulnRef(e.getKey(), e.getValue(), assetIdentifier, host, banner));
             }
         }
+    }
+
+    private static VulnRef vulnRef(Object cveId, Object detail, String assetIdentifier, Object host, Object banner) {
+        Map<String, Object> raw = new LinkedHashMap<>();
+        raw.put("cve", String.valueOf(cveId));
+        if (detail != null) raw.put("vulnerability", detail);
+        if (banner != null) raw.put("service", banner);
+        raw.put("host", host);
+        return new VulnRef(String.valueOf(cveId), assetIdentifier, raw);
     }
 
     private static String str(Map<?, ?> m, String key) {
